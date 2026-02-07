@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Ultimate Inventory System</title>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css" rel="stylesheet">
+<style>
+body { font-family: Arial, sans-serif; margin:20px; background:#f0f2f5; transition: background 0.3s, color 0.3s; }
+h1,h3 { margin:0; }
+small { color:#555; }
+.header { display:flex; align-items:center; gap:15px; margin-bottom:20px; flex-wrap:wrap; }
+.header img { height:60px; }
+.header div { display:flex; flex-direction:column; flex:1; }
+.dark-toggle { background:#333; color:#fff; border:none; border-radius:6px; padding:8px 12px; cursor:pointer; display:flex; align-items:center; gap:5px; transition: transform 0.1s; }
+.dark-toggle:hover { transform: scale(1.05); }
+.card { background:linear-gradient(135deg,#fff,#f9f9f9); padding:15px; margin-bottom:15px; border-radius:10px; box-shadow:0 4px 10px rgba(0,0,0,0.1); transition: transform 0.2s; }
+.card:hover { transform: translateY(-2px); }
+input { padding:8px; margin:5px 0; border-radius:6px; border:1px solid #ccc; width:calc(100% - 16px); max-width:220px; }
+button { padding:8px 14px; border:none; border-radius:6px; cursor:pointer; margin:3px; display:flex; align-items:center; gap:5px; transition: transform 0.1s; }
+button:hover { transform: scale(1.05); }
+button.add { background:green; color:#fff; }
+button.edit { background:#3498db; color:#fff; }
+button.delete { background:red; color:#fff; }
+button.logout { background:#555; color:#fff; }
+table { width:100%; border-collapse:collapse; margin-top:10px; background:#fff; border-radius:8px; overflow:hidden; }
+th, td { border:1px solid #ccc; padding:8px; text-align:left; }
+th { background:#eee; cursor:pointer; }
+tbody tr:nth-child(even) { background:#f9f9f9; }
+.low-stock { color:red; font-weight:bold; font-size:12px; animation: flash 1s infinite; }
+@keyframes flash { 0%,50%,100% {opacity:1;} 25%,75%{opacity:0;} }
+#message { position:fixed; top:10px; right:10px; padding:10px 15px; border-radius:5px; color:#fff; display:none; z-index:999; }
+#message.success { background:green; }
+#message.error { background:red; }
+#message.info { background:#3498db; }
+#search { width:100%; max-width:250px; padding:8px 10px 8px 30px; margin-bottom:10px; border-radius:6px; border:1px solid #ccc; background: url('https://cdn-icons-png.flaticon.com/512/622/622669.png') no-repeat 5px center; background-size:16px 16px; }
+body.dark { background:#1f1f1f; color:#ddd; }
+body.dark .card { background:linear-gradient(135deg,#2c2c2c,#333); color:#ddd; }
+body.dark table { background:#2c2c2c; color:#ddd; }
+body.dark th { background:#444; }
+body.dark td { background:#333; }
+@media(max-width:600px){ .header{flex-direction:column; align-items:flex-start;} table{ font-size:14px; } }
+</style>
+
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+</head>
+
+<body>
+
+<div class="header">
+  <img src="logo.png">
+  <div>
+    <h1>Ultimate Inventory System</h1>
+    <small>Barangay Longos Senior High School</small>
+  </div>
+  <button class="dark-toggle" onclick="toggleDarkMode()"><i class="fas fa-moon"></i> Dark Mode</button>
+</div>
+
+<div class="card">
+  <h3>Inventory Management Policy</h3>
+  <p>Only authorized admins can modify inventory. Real-time monitoring ensures accuracy and low-stock alerts.</p>
+</div>
+
+<div class="card">
+  <h3>User Roles</h3>
+  <ul>
+    <li><b>Admin</b> – Add, Edit, Delete items</li>
+    <li><b>Viewer</b> – View inventory records only</li>
+  </ul>
+</div>
+
+<div class="card" id="login">
+  <h3>Login</h3>
+  <input type="password" id="password" placeholder="Enter admin password">
+  <button id="loginBtn" onclick="login()"><i class="fas fa-key"></i> Login</button>
+</div>
+
+<div class="card" id="admin" style="display:none;">
+  <h3>Admin Panel</h3>
+  <input id="name" placeholder="Item name">
+  <input id="qty" type="number" placeholder="Quantity">
+  <input id="unit" placeholder="Unit (pcs, boxes, etc.)">
+  <button class="add" onclick="addItem()"><i class="fas fa-plus"></i> Add Item</button>
+  <button class="add" onclick="downloadCSV()"><i class="fas fa-download"></i> Download CSV</button>
+  <button class="logout" onclick="logout()"><i class="fas fa-sign-out-alt"></i> Logout</button>
+</div>
+
+<div id="message"></div>
+<input id="search" placeholder="Search items..." oninput="filterItems()">
+
+<h3>Inventory List</h3>
+<p style="color:#555;font-size:13px;">Real-time inventory. Low stock items highlighted.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th onclick="sortTable(0)">Item Name <i class="fas fa-sort"></i></th>
+      <th onclick="sortTable(1)">Quantity <i class="fas fa-sort"></i></th>
+      <th id="actionHeader" style="display:none;">Action</th>
+    </tr>
+  </thead>
+  <tbody id="list"></tbody>
+</table>
+
+<div id="pagination" style="margin-top:10px;">
+  <button onclick="prevPage()">Prev</button>
+  <span id="pageInfo">Page 1</span>
+  <button onclick="nextPage()">Next</button>
+</div>
+
+<script>
+// --- Firebase config ---
+firebase.initializeApp({
+  apiKey: "AIzaSyD1yCwdB0fM9dxNmip8N-AtK9Qnoh7eS-A",
+  authDomain: "simple-inventory-245f5.firebaseapp.com",
+  projectId: "simple-inventory-245f5"
+});
+const db = firebase.firestore();
+const ADMIN_PASSWORD = "admin123";
+let isAdmin=false;
+let unsubscribe=null;
+let currentPage=1;
+const itemsPerPage=10;
+let cachedItems=[];
+let deletedItem=null;
+
+// --- Toast ---
+function showMessage(msg,type="info"){
+  const m=document.getElementById("message");
+  m.innerHTML=msg; m.className=type; m.style.display="block";
+  setTimeout(()=>{m.style.display="none"; deletedItem=null;},3000);
+}
+
+// --- Dark Mode ---
+function toggleDarkMode(){ document.body.classList.toggle("dark"); }
+
+// --- Login / Logout with lockout ---
+let loginLocked = false;
+function login(){
+  if(loginLocked) return showMessage("Wait 10 seconds before trying again","error");
+
+  const pass=document.getElementById("password").value.trim();
+  const loginBtn = document.getElementById("loginBtn");
+
+  if(pass === ADMIN_PASSWORD){
+    isAdmin = true;
+    document.getElementById("admin").style.display = "block";
+    showMessage("Admin access granted","success");
+    renderList();
+  } else {
+    isAdmin = false;
+    document.getElementById("admin").style.display = "none";
+    showMessage("Incorrect password! Viewer mode enabled.","error");
+    renderList();
+    console.warn("Failed admin login attempt:", pass);
+
+    // Lock login for 10 seconds
+    loginLocked = true;
+    loginBtn.disabled = true;
+    setTimeout(()=>{ loginLocked=false; loginBtn.disabled=false; }, 10000);
+  }
+}
+
+// --- Render List + Pagination ---
+function renderList(){
+  if(unsubscribe) unsubscribe();
+  unsubscribe=db.collection("items").orderBy("name").onSnapshot(snapshot=>{
+    cachedItems=snapshot.docs.map(doc=>({id:doc.id, ...doc.data()}));
+    currentPage=1;
+    displayPage();
+  });
+}
+
+function displayPage(){
+  const list=document.getElementById("list");
+  const actionHeader=document.getElementById("actionHeader");
+  actionHeader.style.display=isAdmin?"":"none";
+
+  const start=(currentPage-1)*itemsPerPage;
+  const end=start+itemsPerPage;
+  const pageItems=cachedItems.slice(start,end);
+
+  list.innerHTML="";
+  pageItems.forEach(item=>{
+    const low=item.qty<=5;
+    list.innerHTML+=`
+      <tr>
+        <td>${item.name} ${low?'<span class="low-stock">Low Stock</span>':''}</td>
+        <td>${item.qty} ${item.unit}</td>
+        ${isAdmin?`<td>
+          <button class="edit" onclick="editItem('${item.id}','${item.qty}')"><i class="fas fa-pencil-alt"></i> Edit</button>
+          <button class="delete" onclick="deleteItem('${item.id}')"><i class="fas fa-trash"></i> Delete</button>
+        </td>`:""}
+      </tr>
+    `;
+  });
+
+  document.getElementById("pageInfo").textContent=`Page ${currentPage}`;
+}
+
+function nextPage(){ if(currentPage*itemsPerPage<cachedItems.length){ currentPage++; displayPage(); } }
+function prevPage(){ if(currentPage>1){ currentPage--; displayPage(); } }
+
+// --- Add Item ---
+function addItem(){
+  const name=document.getElementById("name").value.trim();
+  const qty=Number(document.getElementById("qty").value);
+  const unit=document.getElementById("unit").value.trim();
+  if(!name||qty<0||!unit) return showMessage("Invalid input","error");
+  db.collection("items").add({
+    name:name, qty:qty, unit:unit, lastUpdated:firebase.firestore.FieldValue.serverTimestamp()
+  })
+  .then(()=>{ document.getElementById("name").value=""; document.getElementById("qty").value=""; document.getElementById("unit").value=""; showMessage("Item added","success"); })
+  .catch(()=>showMessage("Error adding item","error"));
+}
+
+// --- Edit / Delete ---
+function editItem(id,oldQty){
+  const newQty=prompt("Enter new quantity:",oldQty);
+  if(newQty===null||isNaN(newQty)) return;
+  const reason=prompt("Reason for adjustment:");
+  if(!reason) return showMessage("Adjustment canceled: Reason required","error");
+  db.collection("items").doc(id).update({qty:Number(newQty),adjustmentReason:reason,lastUpdated:firebase.firestore.FieldValue.serverTimestamp()})
+    .then(()=>showMessage("Quantity updated","success")).catch(()=>showMessage("Error updating","error"));
+}
+
+function deleteItem(id){
+  const item=cachedItems.find(i=>i.id===id);
+  if(confirm("Delete item?")){
+    deletedItem=item;
+    db.collection("items").doc(id).delete().then(()=>{ showUndoMessage(`Deleted "${item.name}"`,5); }).catch(()=>showMessage("Error deleting","error"));
+  }
+}
+
+function showUndoMessage(msg, seconds=5){
+  const m=document.getElementById("message");
+  m.innerHTML=`${msg} <button onclick="undoDelete()"><i class="fas fa-undo"></i> Undo</button>`;
+  m.className="info"; m.style.display="block";
+  setTimeout(()=>{m.style.display="none"; deletedItem=null;},seconds*1000);
+}
+
+function undoDelete(){
+  if(deletedItem){
+    db.collection("items").doc(deletedItem.id).set({
+      name: deletedItem.name,
+      qty: deletedItem.qty,
+      unit: deletedItem.unit,
+      lastUpdated:deletedItem.lastUpdated
+    }).then(()=>{showMessage("Undo successful","success"); deletedItem=null;})
+      .catch(()=>showMessage("Undo failed","error"));
+  }
+}
+
+// --- Filter / Sort ---
+function filterItems(){
+  const term=document.getElementById("search").value.toLowerCase();
+  document.querySelectorAll("#list tr").forEach(row=>{
+    const name=row.querySelector("td").textContent.toLowerCase();
+    row.style.display=name.includes(term)?"":"none";
+  });
+}
+
+function sortTable(col){
+  const table=document.querySelector("table tbody");
+  let rows=Array.from(table.rows);
+  const asc=!table.dataset.sortAsc || table.dataset.sortCol!=col;
+  rows.sort((a,b)=>{
+    const aText=a.cells[col].innerText.toLowerCase();
+    const bText=b.cells[col].innerText.toLowerCase();
+    return (aText>bText?1:-1)*(asc?1:-1);
+  });
+  table.innerHTML="";
+  rows.forEach(r=>table.appendChild(r));
+  table.dataset.sortAsc=asc;
+  table.dataset.sortCol=col;
+}
+
+// --- CSV Download ---
+function downloadCSV(){
+  if(cachedItems.length === 0) return showMessage("No items to download","error");
+
+  let csvContent = "Item Name,Quantity,Unit\n";
+  cachedItems.forEach(item => {
+    const name = `"${item.name.replace(/"/g,'""')}"`;
+    const qty = item.qty;
+    const unit = `"${item.unit.replace(/"/g,'""')}"`;
+    csvContent += `${name},${qty},${unit}\n`;
+  });
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.setAttribute("href", url);
+  link.setAttribute("download", "inventory.csv");
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+
+  showMessage("CSV downloaded","success");
+}
+
+renderList();
+</script>
+</body>
+</html>
